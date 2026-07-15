@@ -53,7 +53,9 @@ func handleConnection(conn net.Conn) {
 
 		log.Printf("%+v\n", cmd)
 
-		_, err = conn.Write([]byte("+PONG\r\n"))
+		output := executeCommand(cmd)
+
+		_, err = conn.Write([]byte(output))
 		if err != nil {
 			log.Printf("Failed to write to connection: %v\n", err)
 			return
@@ -99,8 +101,8 @@ func readCommand(reader *bufio.Reader) (Command, error) {
 		if err != nil {
 			return Command{}, err
 		}
-		if length < 1 {
-			return Command{}, fmt.Errorf("expected positive length, got %d", length)
+		if length < 0 {
+			return Command{}, fmt.Errorf("expected positive or zero length, got %d", length)
 		}
 
 		valueBytes := make([]byte, length)
@@ -121,10 +123,27 @@ func readCommand(reader *bufio.Reader) (Command, error) {
 		return Command{}, fmt.Errorf("empty command")
 	}
 
-	command := Command{
+	cmd := Command{
 		name: parts[0],
 		args: parts[1:],
 	}
 
-	return command, nil
+	return cmd, nil
+}
+
+func executeCommand(cmd Command) string {
+
+	switch strings.ToUpper(cmd.name) {
+	case "PING":
+		return "+PONG\r\n"
+	case "ECHO":
+		if len(cmd.args) != 1 {
+			return fmt.Sprintf("-ERR wrong number of arguments for '%s' command\r\n", cmd.name)
+		}
+		word := cmd.args[0]
+
+		return fmt.Sprintf("$%d\r\n%s\r\n", len(word), word)
+	default:
+		return fmt.Sprintf("-ERR unknown command '%s'\r\n", cmd.name)
+	}
 }
