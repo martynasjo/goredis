@@ -1,12 +1,20 @@
 package main
 
 import (
+	"bufio"
 	"errors"
 	"fmt"
 	"io"
 	"log"
 	"net"
+	"strconv"
+	"strings"
 )
+
+type Command struct {
+	name string
+	args []string
+}
 
 func main() {
 	ln, err := net.Listen("tcp", ":6379")
@@ -21,28 +29,29 @@ func main() {
 			continue
 		}
 
-		handleConnection(conn)
+		go handleConnection(conn)
 	}
 }
 
 func handleConnection(conn net.Conn) {
 	defer conn.Close()
+	reader := bufio.NewReader(conn)
 
 	fmt.Println("Connected!", conn.RemoteAddr())
 
 	for {
-		buff := make([]byte, 1024)
-		n, err := conn.Read(buff)
+		cmd, err := readCommand(reader)
 		if err != nil {
 			if errors.Is(err, io.EOF) {
 				fmt.Printf("Client closed the connection: %s\n", conn.RemoteAddr())
 				return
 			}
 
-			log.Printf("Failed to read from connection: %v\n", err)
+			log.Printf("Failed to read command: %v\n", err)
 			return
 		}
-		log.Printf("%v\n", buff[:n])
+
+		log.Printf("%+v\n", cmd)
 
 		_, err = conn.Write([]byte("+PONG\r\n"))
 		if err != nil {
@@ -50,4 +59,72 @@ func handleConnection(conn net.Conn) {
 			return
 		}
 	}
+}
+
+func readCommand(reader *bufio.Reader) (Command, error) {
+	line, err := reader.ReadString('\n')
+	if err != nil {
+		return Command{}, err
+	}
+
+	line = strings.TrimSuffix(line, "\r\n")
+
+	if len(line) < 2 || line[0] != '*' {
+		return Command{}, fmt.Errorf("expected array, got %s", line)
+	}
+
+	n, err := strconv.Atoi(line[1:])
+	if err != nil {
+		return Command{}, err
+	}
+	if n < 1 {
+		return Command{}, fmt.Errorf("expected positive length, got %d", n)
+	}
+
+	parts := make([]string, 0, n)
+
+	for range n {
+		bulkHeader, err := reader.ReadString('\n')
+		if err != nil {
+			return Command{}, err
+		}
+
+		bulkHeader = strings.TrimSuffix(bulkHeader, "\r\n")
+
+		if len(bulkHeader) < 2 || bulkHeader[0] != '$' {
+			return Command{}, fmt.Errorf("expected bulk string, got %s", bulkHeader)
+		}
+
+		length, err := strconv.Atoi(bulkHeader[1:])
+		if err != nil {
+			return Command{}, err
+		}
+		if length < 1 {
+			return Command{}, fmt.Errorf("expected positive length, got %d", length)
+		}
+
+		valueBytes := make([]byte, length)
+
+		_, err = io.ReadFull(reader, valueBytes)
+		if err != nil {
+			return Command{}, err
+		}
+		value := string(valueBytes)
+
+		parts = append(parts, value)
+		if _, err = reader.Discard(2); err != nil {
+			return Command{}, err
+		}
+	}
+
+	if len(parts) == 0 {
+		return Command{}, fmt.Errorf("empty command")
+	}
+
+	command := Command{
+		name: parts[0],
+		args: parts[1:],
+	}
+
+	return command, nil
 }
