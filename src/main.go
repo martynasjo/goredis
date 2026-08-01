@@ -9,6 +9,7 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 type Command struct {
@@ -16,7 +17,35 @@ type Command struct {
 	args []string
 }
 
+type Store struct {
+	mu   sync.Mutex
+	data map[string]string
+}
+
+func (s *Store) Set(key, value string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.data[key] = value
+}
+
+func (s *Store) Get(key string) (string, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	value, ok := s.data[key]
+
+	return value, ok
+}
+
+func NewStore() *Store {
+	return &Store{
+		data: make(map[string]string),
+	}
+}
+
 func main() {
+	store := NewStore()
 	ln, err := net.Listen("tcp", ":6379")
 	if err != nil {
 		log.Fatalf("Failed to start listener: %v", err)
@@ -29,11 +58,11 @@ func main() {
 			continue
 		}
 
-		go handleConnection(conn)
+		go handleConnection(conn, store)
 	}
 }
 
-func handleConnection(conn net.Conn) {
+func handleConnection(conn net.Conn, store *Store) {
 	defer conn.Close()
 	reader := bufio.NewReader(conn)
 
@@ -53,7 +82,7 @@ func handleConnection(conn net.Conn) {
 
 		log.Printf("%+v\n", cmd)
 
-		output := executeCommand(cmd)
+		output := executeCommand(cmd, store)
 
 		_, err = conn.Write([]byte(output))
 		if err != nil {
@@ -119,10 +148,6 @@ func readCommand(reader *bufio.Reader) (Command, error) {
 		}
 	}
 
-	if len(parts) == 0 {
-		return Command{}, fmt.Errorf("empty command")
-	}
-
 	cmd := Command{
 		name: parts[0],
 		args: parts[1:],
@@ -131,19 +156,46 @@ func readCommand(reader *bufio.Reader) (Command, error) {
 	return cmd, nil
 }
 
-func executeCommand(cmd Command) string {
+func executeCommand(cmd Command, store *Store) string {
 
 	switch strings.ToUpper(cmd.name) {
 	case "PING":
 		return "+PONG\r\n"
 	case "ECHO":
 		if len(cmd.args) != 1 {
-			return fmt.Sprintf("-ERR wrong number of arguments for '%s' command\r\n", cmd.name)
+			return errWrongArgs(cmd.name)
 		}
 		word := cmd.args[0]
 
 		return fmt.Sprintf("$%d\r\n%s\r\n", len(word), word)
+	case "SET":
+		if len(cmd.args) != 2 {
+			return errWrongArgs(cmd.name)
+		}
+
+		key := cmd.args[0]
+		value := cmd.args[1]
+
+		store.Set(key, value)
+
+		return "+OK\r\n"
+	case "GET":
+		if len(cmd.args) != 1 {
+			return errWrongArgs(cmd.name)
+		}
+
+		key := cmd.args[0]
+
+		if value, ok := store.Get(key); ok {
+			return fmt.Sprintf("$%d\r\n%s\r\n", len(value), value)
+		}
+
+		return "$-1\r\n"
 	default:
 		return fmt.Sprintf("-ERR unknown command '%s'\r\n", cmd.name)
 	}
+}
+
+func errWrongArgs(name string) string {
+	return fmt.Sprintf("-ERR wrong number of arguments for '%s' command\r\n", name)
 }
