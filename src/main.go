@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 type Command struct {
@@ -17,30 +18,49 @@ type Command struct {
 	args []string
 }
 
-type Store struct {
-	mu   sync.Mutex
-	data map[string]string
+type entry struct {
+	value     string
+	expiresAt time.Time
 }
 
-func (s *Store) Set(key, value string) {
+type Store struct {
+	mu   sync.Mutex
+	data map[string]entry
+}
+
+func (s *Store) Set(key, value string, ttl time.Duration) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	s.data[key] = value
+	e := entry{
+		value: value,
+	}
+	if ttl != 0 {
+		e.expiresAt = time.Now().Add(ttl)
+	}
+
+	s.data[key] = e
 }
 
 func (s *Store) Get(key string) (string, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	value, ok := s.data[key]
+	entry, ok := s.data[key]
+	if !ok {
+		return "", false
+	}
+	if !entry.expiresAt.IsZero() && time.Now().After(entry.expiresAt) {
+		delete(s.data, key)
+		return "", false
+	}
 
-	return value, ok
+	return entry.value, true
 }
 
 func NewStore() *Store {
 	return &Store{
-		data: make(map[string]string),
+		data: make(map[string]entry),
 	}
 }
 
@@ -81,7 +101,6 @@ func handleConnection(conn net.Conn, store *Store) {
 		}
 
 		log.Printf("%+v\n", cmd)
-
 		output := executeCommand(cmd, store)
 
 		_, err = conn.Write([]byte(output))
@@ -169,14 +188,33 @@ func executeCommand(cmd Command, store *Store) string {
 
 		return fmt.Sprintf("$%d\r\n%s\r\n", len(word), word)
 	case "SET":
-		if len(cmd.args) != 2 {
+		if len(cmd.args) != 2 && len(cmd.args) != 4 {
 			return errWrongArgs(cmd.name)
 		}
 
 		key := cmd.args[0]
 		value := cmd.args[1]
+		var ttl time.Duration
 
-		store.Set(key, value)
+		if len(cmd.args) == 4 {
+
+			duration, err := strconv.Atoi(cmd.args[3])
+
+			if err != nil || duration <= 0 {
+				return fmt.Sprintf("-ERR invalid duration '%s'\r\n", cmd.args[3])
+			}
+
+			switch strings.ToUpper(cmd.args[2]) {
+			case "EX":
+				ttl = time.Duration(duration) * time.Second
+			case "PX":
+				ttl = time.Duration(duration) * time.Millisecond
+			default:
+				return fmt.Sprintf("-ERR invalid duration type '%s'\r\n", cmd.args[2])
+			}
+		}
+
+		store.Set(key, value, ttl)
 
 		return "+OK\r\n"
 	case "GET":
