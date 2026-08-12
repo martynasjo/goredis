@@ -23,9 +23,14 @@ type entry struct {
 	expiresAt time.Time
 }
 
+func (e entry) isExpired() bool {
+	return !e.expiresAt.IsZero() && time.Now().After(e.expiresAt)
+}
+
 type Store struct {
-	mu   sync.Mutex
-	data map[string]entry
+	mu       sync.Mutex
+	data     map[string]entry
+	expiring map[string]struct{}
 }
 
 func (s *Store) Set(key, value string, ttl time.Duration) {
@@ -37,6 +42,9 @@ func (s *Store) Set(key, value string, ttl time.Duration) {
 	}
 	if ttl != 0 {
 		e.expiresAt = time.Now().Add(ttl)
+		s.expiring[key] = struct{}{}
+	} else {
+		delete(s.expiring, key)
 	}
 
 	s.data[key] = e
@@ -46,26 +54,52 @@ func (s *Store) Get(key string) (string, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	entry, ok := s.data[key]
+	e, ok := s.data[key]
 	if !ok {
 		return "", false
 	}
-	if !entry.expiresAt.IsZero() && time.Now().After(entry.expiresAt) {
+	if e.isExpired() {
 		delete(s.data, key)
+		delete(s.expiring, key)
 		return "", false
 	}
 
-	return entry.value, true
+	return e.value, true
+}
+
+func (s *Store) Sweep() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	i := 0
+	for key := range s.expiring {
+		e, ok := s.data[key]
+		if !ok {
+			delete(s.expiring, key)
+			continue
+		}
+		if e.isExpired() {
+			delete(s.data, key)
+			delete(s.expiring, key)
+		}
+		i++
+		if i >= 20 {
+			return
+		}
+	}
 }
 
 func NewStore() *Store {
 	return &Store{
-		data: make(map[string]entry),
+		data:     make(map[string]entry),
+		expiring: make(map[string]struct{}),
 	}
 }
 
 func main() {
 	store := NewStore()
+	go startSweeper(store)
+
 	ln, err := net.Listen("tcp", ":6379")
 	if err != nil {
 		log.Fatalf("Failed to start listener: %v", err)
@@ -236,4 +270,13 @@ func executeCommand(cmd Command, store *Store) string {
 
 func errWrongArgs(name string) string {
 	return fmt.Sprintf("-ERR wrong number of arguments for '%s' command\r\n", name)
+}
+
+func startSweeper(s *Store) {
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+
+	for range ticker.C {
+		s.Sweep()
+	}
 }
