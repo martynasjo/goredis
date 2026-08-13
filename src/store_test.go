@@ -54,7 +54,7 @@ func TestSweepDeletesExpired(t *testing.T) {
 
 	store.Set(key, value, 10*time.Millisecond)
 	time.Sleep(20 * time.Millisecond)
-	store.Sweep()
+	store.sweep()
 
 	if len(store.data) != 0 {
 		t.Errorf("len(store.data) = %d; want %d", len(store.data), 0)
@@ -69,7 +69,7 @@ func TestSweepKeepsPermanent(t *testing.T) {
 	store.Set(key, value, 0)
 	store.Set("expiring", "val", 10*time.Millisecond)
 	time.Sleep(20 * time.Millisecond)
-	store.Sweep()
+	store.sweep()
 
 	if len(store.data) != 1 {
 		t.Errorf("len(store.data) = %d; want %d", len(store.data), 1)

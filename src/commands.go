@@ -1,0 +1,71 @@
+package main
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+)
+
+func executeCommand(cmd Command, store *Store) string {
+
+	switch strings.ToUpper(cmd.name) {
+	case "PING":
+		return simpleString("PONG")
+	case "ECHO":
+		if len(cmd.args) != 1 {
+			return errWrongArgs(cmd.name)
+		}
+		word := cmd.args[0]
+
+		return bulkString(word)
+	case "SET":
+		if len(cmd.args) != 2 && len(cmd.args) != 4 {
+			return errWrongArgs(cmd.name)
+		}
+
+		key := cmd.args[0]
+		value := cmd.args[1]
+		var ttl time.Duration
+
+		if len(cmd.args) == 4 {
+
+			duration, err := strconv.Atoi(cmd.args[3])
+
+			if err != nil || duration <= 0 {
+				return errorReply(fmt.Sprintf("invalid duration '%s'", cmd.args[3]))
+			}
+
+			switch strings.ToUpper(cmd.args[2]) {
+			case "EX":
+				ttl = time.Duration(duration) * time.Second
+			case "PX":
+				ttl = time.Duration(duration) * time.Millisecond
+			default:
+				return errorReply(fmt.Sprintf("invalid duration type '%s'", cmd.args[2]))
+			}
+		}
+
+		store.Set(key, value, ttl)
+
+		return simpleString("OK")
+	case "GET":
+		if len(cmd.args) != 1 {
+			return errWrongArgs(cmd.name)
+		}
+
+		key := cmd.args[0]
+
+		if value, ok := store.Get(key); ok {
+			return bulkString(value)
+		}
+
+		return nullBulk()
+	default:
+		return errorReply(fmt.Sprintf("unknown command '%s'", cmd.name))
+	}
+}
+
+func errWrongArgs(name string) string {
+	return errorReply(fmt.Sprintf("wrong number of arguments for '%s' command", name))
+}
