@@ -24,6 +24,11 @@ func handleConnection(conn net.Conn, store *Store) {
 			}
 
 			log.Printf("Failed to read command: %v\n", err)
+
+			_, err = conn.Write([]byte(errorReply(ERR, fmt.Sprintf("protocol error: %s", err))))
+			if err != nil {
+				log.Printf("Failed to write to connection: %v\n", err)
+			}
 			return
 		}
 
