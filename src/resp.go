@@ -9,7 +9,8 @@ import (
 )
 
 const (
-	ERR = "ERR"
+	Error          = "ERR"
+	ErrorWrongType = "WRONGTYPE"
 )
 
 // TODO: might consider a running total limit as individual length constraints don't cover the product
@@ -106,14 +107,35 @@ func bulkString(val string) string {
 	return fmt.Sprintf("$%d\r\n%s\r\n", len(val), val)
 }
 
+func nullBulk() string {
+	return "$-1\r\n"
+}
+
 func simpleString(val string) string {
 	return fmt.Sprintf("+%s\r\n", val)
 }
 
-func errorReply(prefix, msg string) string {
-	return fmt.Sprintf("-%s %s\r\n", strings.ToUpper(prefix), msg)
+func integer(val int) string {
+	return fmt.Sprintf(":%d\r\n", val)
 }
 
-func nullBulk() string {
-	return "$-1\r\n"
+func array(values []string) string {
+	var b strings.Builder
+
+	b.WriteString("*")
+	b.WriteString(strconv.Itoa(len(values)))
+	b.WriteString("\r\n")
+
+	for _, value := range values {
+		b.WriteString("$")
+		b.WriteString(strconv.Itoa(len(value)))
+		b.WriteString("\r\n")
+		b.WriteString(value)
+		b.WriteString("\r\n")
+	}
+	return b.String()
+}
+
+func errorReply(prefix, msg string) string {
+	return fmt.Sprintf("-%s %s\r\n", strings.ToUpper(prefix), msg)
 }

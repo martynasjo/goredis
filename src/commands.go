@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -33,7 +34,7 @@ func executeCommand(cmd Command, store *Store) string {
 			duration, err := strconv.Atoi(cmd.args[3])
 
 			if err != nil || duration <= 0 {
-				return errorReply(ERR, fmt.Sprintf("invalid duration '%s'", cmd.args[3]))
+				return errorReply(Error, fmt.Sprintf("invalid duration '%s'", cmd.args[3]))
 			}
 
 			switch strings.ToUpper(cmd.args[2]) {
@@ -42,11 +43,11 @@ func executeCommand(cmd Command, store *Store) string {
 			case "PX":
 				ttl = time.Duration(duration) * time.Millisecond
 			default:
-				return errorReply(ERR, fmt.Sprintf("invalid duration type '%s'", cmd.args[2]))
+				return errorReply(Error, fmt.Sprintf("invalid duration type '%s'", cmd.args[2]))
 			}
 		}
 
-		store.Set(key, value, ttl)
+		store.SetString(key, value, ttl)
 
 		return simpleString("OK")
 	case "GET":
@@ -56,16 +57,21 @@ func executeCommand(cmd Command, store *Store) string {
 
 		key := cmd.args[0]
 
-		if value, ok := store.Get(key); ok {
+		value, ok, err := store.GetString(key)
+		if ok && err != nil {
 			return bulkString(value)
+		}
+
+		if errors.Is(err, ErrWrongType) {
+			return errorReply(ErrorWrongType, err.Error())
 		}
 
 		return nullBulk()
 	default:
-		return errorReply(ERR, fmt.Sprintf("unknown command '%s'", cmd.name))
+		return errorReply(Error, fmt.Sprintf("unknown command '%s'", cmd.name))
 	}
 }
 
 func errWrongArgs(name string) string {
-	return errorReply(ERR, fmt.Sprintf("wrong number of arguments for '%s' command", name))
+	return errorReply(Error, fmt.Sprintf("wrong number of arguments for '%s' command", name))
 }

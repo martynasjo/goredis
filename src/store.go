@@ -1,12 +1,25 @@
 package main
 
 import (
+	"errors"
+	"slices"
 	"sync"
 	"time"
 )
 
+type valueKind int
+
+const (
+	kindString valueKind = iota
+	kindList
+)
+
+var ErrWrongType = errors.New("Operation against a key holding the wrong kind of value")
+
 type entry struct {
-	value     string
+	kind      valueKind
+	str       string
+	list      []string
 	expiresAt time.Time
 }
 
@@ -27,12 +40,13 @@ func NewStore() *Store {
 	}
 }
 
-func (s *Store) Set(key, value string, ttl time.Duration) {
+func (s *Store) SetString(key, value string, ttl time.Duration) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	e := entry{
-		value: value,
+		kind: kindString,
+		str:  value,
 	}
 	if ttl != 0 {
 		e.expiresAt = time.Now().Add(ttl)
@@ -44,21 +58,44 @@ func (s *Store) Set(key, value string, ttl time.Duration) {
 	s.data[key] = e
 }
 
-func (s *Store) Get(key string) (string, bool) {
+func (s *Store) GetString(key string) (string, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	e, ok := s.data[key]
 	if !ok {
-		return "", false
+		return "", false, nil
+	}
+	if e.kind != kindString {
+		return "", false, ErrWrongType
 	}
 	if e.isExpired() {
 		delete(s.data, key)
 		delete(s.expiring, key)
-		return "", false
+		return "", false, nil
 	}
 
-	return e.value, true
+	return e.str, true, nil
+}
+
+func (s *Store) RPush(key, value string) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	e, ok := s.data[key]
+	if !ok {
+		e = entry{
+			kind: kindList,
+			list: make([]string, 1),
+		}
+	}
+	if e.kind != kindList {
+		return 0, ErrWrongType
+	}
+
+	e.list = slices.Insert(e.list, 0, value)
+
+	return len(e.list), nil
 }
 
 func (s *Store) sweep() {

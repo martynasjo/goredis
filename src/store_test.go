@@ -10,11 +10,11 @@ func TestStoreSetGet(t *testing.T) {
 	value := "bar"
 	store := NewStore()
 
-	store.Set(key, value, 0)
-	got, ok := store.Get(key)
+	store.SetString(key, value, 0)
+	got, ok, err := store.GetString(key)
 
-	if !ok || got != value {
-		t.Errorf("Get(%q) = %q, %v; want %q, %v", key, got, ok, value, true)
+	if !ok || got != value || err != nil {
+		t.Errorf("Get(%q) = %q, %t, %v; want %q, %v, %v", key, got, ok, err, value, true, nil)
 	}
 }
 
@@ -23,11 +23,11 @@ func TestStoreExpiryNotElapsed(t *testing.T) {
 	value := "bar"
 	store := NewStore()
 
-	store.Set(key, value, 50*time.Millisecond)
-	got, ok := store.Get(key)
+	store.SetString(key, value, 50*time.Millisecond)
+	got, ok, err := store.GetString(key)
 
-	if !ok || got != value {
-		t.Errorf("Get(%q) = %q, %v; want %q, %v", key, got, ok, value, true)
+	if !ok || got != value || err != nil {
+		t.Errorf("Get(%q) = %q, %t, %v; want %q, %t, %v", key, got, ok, err, value, true, nil)
 	}
 }
 
@@ -36,14 +36,14 @@ func TestStoreExpiryElapsed(t *testing.T) {
 	value := "bar"
 	store := NewStore()
 
-	store.Set(key, value, 50*time.Millisecond)
+	store.SetString(key, value, 50*time.Millisecond)
 
 	time.Sleep(100 * time.Millisecond)
 
-	got, ok := store.Get(key)
+	got, ok, err := store.GetString(key)
 
-	if ok || got != "" {
-		t.Errorf("Get(%q) = %q, %v; want %q, %v", key, got, ok, "", false)
+	if ok || got != "" || err != nil {
+		t.Errorf("Get(%q) = %q, %t, %v; want %q, %t, %v", key, got, ok, err, "", false, nil)
 	}
 }
 
@@ -52,7 +52,7 @@ func TestSweepDeletesExpired(t *testing.T) {
 	value := "bar"
 	store := NewStore()
 
-	store.Set(key, value, 10*time.Millisecond)
+	store.SetString(key, value, 10*time.Millisecond)
 	time.Sleep(20 * time.Millisecond)
 	store.sweep()
 
@@ -66,8 +66,8 @@ func TestSweepKeepsPermanent(t *testing.T) {
 	value := "bar"
 	store := NewStore()
 
-	store.Set(key, value, 0)
-	store.Set("expiring", "val", 10*time.Millisecond)
+	store.SetString(key, value, 0)
+	store.SetString("expiring", "val", 10*time.Millisecond)
 	time.Sleep(20 * time.Millisecond)
 	store.sweep()
 
@@ -75,9 +75,9 @@ func TestSweepKeepsPermanent(t *testing.T) {
 		t.Errorf("len(store.data) = %d; want %d", len(store.data), 1)
 	}
 
-	got, ok := store.Get(key)
+	got, ok, err := store.GetString(key)
 
-	if !ok || got != value {
-		t.Errorf("Get(%q) = %q, %v; want %q, %v", key, got, ok, value, true)
+	if !ok || got != value || err != nil {
+		t.Errorf("Get(%q) = %q, %t, %v; want %q, %t, %v", key, got, ok, err, value, true, nil)
 	}
 }
