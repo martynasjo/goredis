@@ -85,6 +85,24 @@ func executeCommand(cmd Command, store *Store) string {
 		}
 
 		return errorReply(Error, err.Error())
+	case "LPUSH":
+		if len(cmd.args) < 2 {
+			return errWrongArgs(cmd.name)
+		}
+
+		key := cmd.args[0]
+		values := cmd.args[1:]
+
+		n, err := store.LPush(key, values...)
+		if err == nil {
+			return integer(n)
+		}
+
+		if errors.Is(err, ErrWrongType) {
+			return errorReply(ErrorWrongType, err.Error())
+		}
+
+		return errorReply(Error, err.Error())
 	case "LRANGE":
 		if len(cmd.args) != 3 {
 			return errWrongArgs(cmd.name)

@@ -62,13 +62,8 @@ func (s *Store) GetString(key string) (string, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	e, ok := s.data[key]
+	e, ok := s.getEntry(key)
 	if !ok {
-		return "", false, nil
-	}
-	if e.isExpired() {
-		delete(s.data, key)
-		delete(s.expiring, key)
 		return "", false, nil
 	}
 	if e.kind != kindString {
@@ -82,8 +77,8 @@ func (s *Store) RPush(key string, values ...string) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	e, ok := s.data[key]
-	if !ok || e.isExpired() {
+	e, ok := s.getEntry(key)
+	if !ok {
 		e = entry{
 			kind: kindList,
 			list: make([]string, 0),
@@ -99,17 +94,38 @@ func (s *Store) RPush(key string, values ...string) (int, error) {
 	return len(e.list), nil
 }
 
+func (s *Store) LPush(key string, values ...string) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	e, ok := s.getEntry(key)
+	if !ok {
+		e = entry{
+			kind: kindList,
+			list: make([]string, 0),
+		}
+	}
+	if e.kind != kindList {
+		return 0, ErrWrongType
+	}
+
+	newList := make([]string, len(values), len(values)+len(e.list))
+	for i := range values {
+		newList[i] = values[len(values)-i-1]
+	}
+	newList = append(newList, e.list...)
+	e.list = newList
+	s.data[key] = e
+
+	return len(e.list), nil
+}
+
 func (s *Store) LRange(key string, start, end int) ([]string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	e, ok := s.data[key]
+	e, ok := s.getEntry(key)
 	if !ok {
-		return []string{}, nil
-	}
-	if e.isExpired() {
-		delete(s.data, key)
-		delete(s.expiring, key)
 		return []string{}, nil
 	}
 	if e.kind != kindList {
@@ -132,6 +148,22 @@ func (s *Store) LRange(key string, start, end int) ([]string, error) {
 	}
 
 	return slices.Clone(e.list[start:end]), nil
+}
+
+// Must be called with s.mu lock held
+func (s *Store) getEntry(key string) (entry, bool) {
+	e, ok := s.data[key]
+	if !ok {
+		return entry{}, false
+	}
+	if e.isExpired() {
+		delete(s.data, key)
+		delete(s.expiring, key)
+
+		return entry{}, false
+
+	}
+	return e, true
 }
 
 func (s *Store) sweep() {
