@@ -185,6 +185,40 @@ func TestRPushOnExpired(t *testing.T) {
 	}
 }
 
+func TestLPushMultipleInOneCall(t *testing.T) {
+	store := NewStore()
+
+	n, err := store.LPush("list", "a", "b", "c")
+	if err != nil {
+		t.Fatalf("LPush() error = %v; want nil", err)
+	}
+	if n != 3 {
+		t.Errorf("LPush() = %d; want 3", n)
+	}
+
+	got, _ := store.LRange("list", 0, -1)
+	if !slices.Equal(got, []string{"c", "b", "a"}) {
+		t.Errorf("LRange() = %v; want [c b a]", got)
+	}
+}
+
+func TestLPushOntoExistingList(t *testing.T) {
+	store := storeWithList(t)
+
+	n, err := store.LPush("list", "x", "y")
+	if err != nil {
+		t.Fatalf("LPush() error = %v; want nil", err)
+	}
+	if n != 5 {
+		t.Errorf("LPush() = %d; want 5", n)
+	}
+
+	got, _ := store.LRange("list", 0, -1)
+	if !slices.Equal(got, []string{"y", "x", "a", "b", "c"}) {
+		t.Errorf("LRange() = %v; want [y x a b c]", got)
+	}
+}
+
 func TestLRangeIndexes(t *testing.T) {
 	tests := []struct {
 		name       string
