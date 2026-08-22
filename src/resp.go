@@ -28,7 +28,7 @@ func readCommand(reader *bufio.Reader) (Command, error) {
 		return Command{}, err
 	}
 	if respType != '*' {
-		return Command{}, fmt.Errorf("expected array, got %b", respType)
+		return Command{}, fmt.Errorf("expected array, got %q", respType)
 	}
 	if n < 1 {
 		return Command{}, fmt.Errorf("expected positive length, got %d", n)
@@ -44,7 +44,7 @@ func readCommand(reader *bufio.Reader) (Command, error) {
 			return Command{}, err
 		}
 		if respType != '$' {
-			return Command{}, fmt.Errorf("expected bulk string, got %b", respType)
+			return Command{}, fmt.Errorf("expected bulk string, got %q", respType)
 		}
 		if length < 0 {
 			return Command{}, fmt.Errorf("expected positive or zero length, got %d", length)
@@ -134,6 +134,10 @@ func array(values []string) string {
 		b.WriteString("\r\n")
 	}
 	return b.String()
+}
+
+func nullArray() string {
+	return "*-1\r\n"
 }
 
 func errorReply(prefix, msg string) string {

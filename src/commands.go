@@ -58,7 +58,7 @@ func executeCommand(cmd Command, store *Store) string {
 		key := cmd.args[0]
 
 		value, ok, err := store.GetString(key)
-		if ok && err != nil {
+		if ok && err == nil {
 			return bulkString(value)
 		}
 
@@ -67,6 +67,51 @@ func executeCommand(cmd Command, store *Store) string {
 		}
 
 		return nullBulk()
+	case "RPUSH":
+		if len(cmd.args) < 2 {
+			return errWrongArgs(cmd.name)
+		}
+
+		key := cmd.args[0]
+		values := cmd.args[1:]
+
+		n, err := store.RPush(key, values...)
+		if err == nil {
+			return integer(n)
+		}
+
+		if errors.Is(err, ErrWrongType) {
+			return errorReply(ErrorWrongType, err.Error())
+		}
+
+		return errorReply(Error, err.Error())
+	case "LRANGE":
+		if len(cmd.args) != 3 {
+			return errWrongArgs(cmd.name)
+		}
+
+		key := cmd.args[0]
+		start, err := strconv.Atoi(cmd.args[1])
+		if err != nil {
+			return errorReply(Error, fmt.Sprintf("invalid start '%s'", cmd.args[1]))
+		}
+
+		end, err := strconv.Atoi(cmd.args[2])
+		if err != nil {
+			return errorReply(Error, fmt.Sprintf("invalid end '%s'", cmd.args[2]))
+		}
+
+		list, err := store.LRange(key, start, end)
+
+		if err == nil {
+			return array(list)
+		}
+
+		if errors.Is(err, ErrWrongType) {
+			return errorReply(ErrorWrongType, err.Error())
+		}
+
+		return errorReply(Error, err.Error())
 	default:
 		return errorReply(Error, fmt.Sprintf("unknown command '%s'", cmd.name))
 	}

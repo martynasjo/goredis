@@ -66,36 +66,72 @@ func (s *Store) GetString(key string) (string, bool, error) {
 	if !ok {
 		return "", false, nil
 	}
-	if e.kind != kindString {
-		return "", false, ErrWrongType
-	}
 	if e.isExpired() {
 		delete(s.data, key)
 		delete(s.expiring, key)
 		return "", false, nil
 	}
+	if e.kind != kindString {
+		return "", false, ErrWrongType
+	}
 
 	return e.str, true, nil
 }
 
-func (s *Store) RPush(key, value string) (int, error) {
+func (s *Store) RPush(key string, values ...string) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	e, ok := s.data[key]
-	if !ok {
+	if !ok || e.isExpired() {
 		e = entry{
 			kind: kindList,
-			list: make([]string, 1),
+			list: make([]string, 0),
 		}
 	}
 	if e.kind != kindList {
 		return 0, ErrWrongType
 	}
 
-	e.list = slices.Insert(e.list, 0, value)
+	e.list = append(e.list, values...)
+	s.data[key] = e
 
 	return len(e.list), nil
+}
+
+func (s *Store) LRange(key string, start, end int) ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	e, ok := s.data[key]
+	if !ok {
+		return []string{}, nil
+	}
+	if e.isExpired() {
+		delete(s.data, key)
+		delete(s.expiring, key)
+		return []string{}, nil
+	}
+	if e.kind != kindList {
+		return []string{}, ErrWrongType
+	}
+
+	if start < 0 {
+		start = len(e.list) + start
+	}
+	if end < 0 {
+		end = len(e.list) + end
+	}
+	end++
+
+	start = max(0, min(start, len(e.list)))
+	end = max(0, min(end, len(e.list)))
+
+	if start >= end {
+		return []string{}, nil
+	}
+
+	return slices.Clone(e.list[start:end]), nil
 }
 
 func (s *Store) sweep() {
