@@ -3,9 +3,20 @@ package main
 import (
 	"errors"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 )
+
+func storeWithList(t *testing.T) *Store {
+	t.Helper()
+
+	store := NewStore()
+	if _, err := store.RPush("list", "a", "b", "c"); err != nil {
+		t.Fatalf("setup RPush: %v", err)
+	}
+	return store
+}
 
 func TestStoreSetGet(t *testing.T) {
 	key := "foo"
@@ -170,6 +181,110 @@ func TestRPushOnExpired(t *testing.T) {
 		t.Fatalf("LRange() error = %v; want nil", err)
 	}
 	if !slices.Equal(got, []string{"val"}) {
-		t.Errorf("LRange() = %v; want [val]", got)
+		t.Errorf("LRange() = %v; want %v", got, []string{"val"})
+	}
+}
+
+func TestLRangeIndexes(t *testing.T) {
+	tests := []struct {
+		name       string
+		start, end int
+		want       []string
+	}{
+		{"full range", 0, -1, []string{"a", "b", "c"}},
+		{"first only", 0, 0, []string{"a"}},
+		{"last only", -1, -1, []string{"c"}},
+		{"middle to end", 1, -1, []string{"b", "c"}},
+		{"clamp both ends", -100, 100, []string{"a", "b", "c"}},
+		{"end past length", 0, 5, []string{"a", "b", "c"}},
+		{"start past length", 5, 10, []string{}},
+		{"invalid", 2, 0, []string{}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			store := storeWithList(t)
+
+			got, err := store.LRange("list", tt.start, tt.end)
+			if err != nil {
+				t.Fatalf("LRange(%d, %d) error = %v; want nil", tt.start, tt.end, err)
+			}
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("LRange(%d, %d) = %v; want %v", tt.start, tt.end, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestLRangeOnExpired(t *testing.T) {
+	store := NewStore()
+	store.SetString("str", "val", 50*time.Millisecond)
+	time.Sleep(100 * time.Millisecond)
+
+	got, err := store.LRange("str", 0, 1)
+	if err != nil {
+		t.Fatalf("LRange(%d, %d) error = %v; want nil", 0, 1, err)
+	}
+	if !slices.Equal(got, []string{}) {
+		t.Errorf("LRange() = %v; want []", got)
+	}
+}
+
+func TestLRangeMissingKey(t *testing.T) {
+	store := NewStore()
+
+	got, err := store.LRange("nope", 0, -1)
+	if err != nil {
+		t.Fatalf("LRange() error = %v; want nil", err)
+	}
+	if len(got) != 0 {
+		t.Errorf("LRange() = %v; want empty", got)
+	}
+}
+
+func TestLRangeWrongType(t *testing.T) {
+	store := NewStore()
+	store.SetString("str", "bar", 0)
+
+	_, err := store.LRange("str", 0, -1)
+	if !errors.Is(err, ErrWrongType) {
+		t.Errorf("LRange() error = %v; want ErrWrongType", err)
+	}
+}
+
+func TestConcurrentRPushLRange(t *testing.T) {
+	store := NewStore()
+	var wg sync.WaitGroup
+	n := 100
+
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for range n {
+			_, err := store.RPush("list", "value")
+			if err != nil {
+				t.Errorf("RPush() error = %v", err)
+			}
+		}
+	}()
+
+	go func() {
+		defer wg.Done()
+		for range n {
+			_, err := store.LRange("list", 0, -1)
+			if err != nil {
+				t.Errorf("LRange() error = %v", err)
+			}
+		}
+	}()
+
+	wg.Wait()
+
+	got, err := store.LRange("list", 0, -1)
+	if err != nil {
+		t.Fatalf("LRange() error = %v", err)
+	}
+	if len(got) != n {
+		t.Fatalf("len(got) = %d; want %d", len(got), n)
 	}
 }
