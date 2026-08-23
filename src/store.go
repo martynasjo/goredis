@@ -183,6 +183,7 @@ func (s *Store) LPop(key string, count int) ([]string, bool, error) {
 	}
 	if count == len(e.list) {
 		delete(s.data, key)
+		delete(s.expiring, key)
 		return e.list, true, nil
 	}
 

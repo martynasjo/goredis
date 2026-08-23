@@ -219,6 +219,25 @@ func TestLPushOntoExistingList(t *testing.T) {
 	}
 }
 
+func TestLPushOnExpired(t *testing.T) {
+	store := NewStore()
+	store.SetString("key", "val", 10*time.Millisecond)
+	time.Sleep(20 * time.Millisecond)
+
+	n, err := store.LPush("key", "a")
+	if err != nil {
+		t.Fatalf("LPush() error = %v; want nil", err)
+	}
+	if n != 1 {
+		t.Errorf("LPush() = %d; want 1", n)
+	}
+
+	got, _ := store.LRange("key", 0, -1)
+	if !slices.Equal(got, []string{"a"}) {
+		t.Errorf("LRange() = %v; want [a]", got)
+	}
+}
+
 func TestLRangeIndexes(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -330,7 +349,7 @@ func TestLLenOnExistingList(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LLen() error = %v", err)
 	}
-	actualN := len(store.data["list"].list)
+	actualN := 3
 	if n != actualN {
 		t.Fatalf("LRange(%s) = %d; want %d", "list", n, actualN)
 	}
@@ -372,5 +391,131 @@ func TestLLenOnExpiredKey(t *testing.T) {
 	}
 	if n != 0 {
 		t.Fatalf("LRange(%s) = %d; want %d", "list", n, 0)
+	}
+}
+
+func TestLPopSingle(t *testing.T) {
+	store := storeWithList(t)
+
+	got, ok, err := store.LPop("list", 1)
+	if err != nil {
+		t.Fatalf("LPop() error = %v; want nil", err)
+	}
+	if !ok {
+		t.Fatalf("LPop() ok = false; want true")
+	}
+	if !slices.Equal(got, []string{"a"}) {
+		t.Errorf("LPop() = %v; want [a]", got)
+	}
+
+	rest, _ := store.LRange("list", 0, -1)
+	if !slices.Equal(rest, []string{"b", "c"}) {
+		t.Errorf("remaining = %v; want [b c]", rest)
+	}
+}
+
+func TestLPopCountLessThanLen(t *testing.T) {
+	store := storeWithList(t)
+
+	got, ok, err := store.LPop("list", 2)
+	if err != nil {
+		t.Fatalf("LPop() error = %v; want nil", err)
+	}
+	if !ok {
+		t.Fatalf("LPop() ok = false; want true")
+	}
+	if !slices.Equal(got, []string{"a", "b"}) {
+		t.Errorf("LPop() = %v; want [a b]", got)
+	}
+
+	rest, _ := store.LRange("list", 0, -1)
+	if !slices.Equal(rest, []string{"c"}) {
+		t.Errorf("remaining = %v; want [c]", rest)
+	}
+}
+
+func TestLPopCountEqualsLenDeletesKey(t *testing.T) {
+	store := storeWithList(t)
+
+	got, ok, err := store.LPop("list", 3)
+	if err != nil {
+		t.Fatalf("LPop() error = %v; want nil", err)
+	}
+	if !ok {
+		t.Fatalf("LPop() ok = false; want true")
+	}
+	if !slices.Equal(got, []string{"a", "b", "c"}) {
+		t.Errorf("LPop() = %v; want [a b c]", got)
+	}
+
+	if _, exists := store.data["list"]; exists {
+		t.Errorf("key still present after emptying list; want deleted")
+	}
+}
+
+func TestLPopCountExceedsLen(t *testing.T) {
+	store := storeWithList(t)
+
+	got, ok, err := store.LPop("list", 100)
+	if err != nil {
+		t.Fatalf("LPop() error = %v; want nil", err)
+	}
+	if !ok {
+		t.Fatalf("LPop() ok = false; want true")
+	}
+	if !slices.Equal(got, []string{"a", "b", "c"}) {
+		t.Errorf("LPop() = %v; want [a b c]", got)
+	}
+
+	if _, exists := store.data["list"]; exists {
+		t.Errorf("key still present after emptying list; want deleted")
+	}
+}
+
+func TestLPopZeroCount(t *testing.T) {
+	store := storeWithList(t)
+
+	got, ok, err := store.LPop("list", 0)
+	if err != nil {
+		t.Fatalf("LPop() error = %v; want nil", err)
+	}
+	if !ok {
+		t.Fatalf("LPop() ok = false; want true")
+	}
+	if len(got) != 0 {
+		t.Errorf("LPop() = %v; want empty", got)
+	}
+
+	rest, _ := store.LRange("list", 0, -1)
+	if !slices.Equal(rest, []string{"a", "b", "c"}) {
+		t.Errorf("remaining = %v; want [a b c]", rest)
+	}
+}
+
+func TestLPopMissingKey(t *testing.T) {
+	store := NewStore()
+
+	got, ok, err := store.LPop("nope", 1)
+	if err != nil {
+		t.Fatalf("LPop() error = %v; want nil", err)
+	}
+	if ok {
+		t.Errorf("LPop() ok = true; want false")
+	}
+	if len(got) != 0 {
+		t.Errorf("LPop() = %v; want empty", got)
+	}
+}
+
+func TestLPopWrongType(t *testing.T) {
+	store := NewStore()
+	store.SetString("str", "bar", 0)
+
+	_, ok, err := store.LPop("str", 1)
+	if !errors.Is(err, ErrWrongType) {
+		t.Errorf("LPop() error = %v; want ErrWrongType", err)
+	}
+	if ok {
+		t.Errorf("LPop() ok = true; want false")
 	}
 }

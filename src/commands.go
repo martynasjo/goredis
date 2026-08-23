@@ -76,7 +76,7 @@ func executeCommand(cmd Command, store *Store) string {
 
 		n, err := store.RPush(key, values...)
 		if err != nil {
-			return errorReply(Error, err.Error())
+			return errorFor(err)
 		}
 
 		return integer(n)
@@ -140,13 +140,20 @@ func executeCommand(cmd Command, store *Store) string {
 			var err error
 			count, err = strconv.Atoi((cmd.args[1]))
 			if err != nil || count < 0 {
-				return errorReply(Error, fmt.Sprintf("value out of range, must be positive '%s'", cmd.args[2]))
+				return errorReply(Error, fmt.Sprintf("value out of range, must be positive '%s'", cmd.args[1]))
 			}
 		}
 
 		list, ok, err := store.LPop(key, count)
 		if err != nil {
 			return errorFor(err)
+		}
+		if len(cmd.args) == 1 {
+			if !ok {
+				return nullBulk()
+			}
+
+			return bulkString(list[0])
 		}
 		if !ok {
 			return nullArray()
