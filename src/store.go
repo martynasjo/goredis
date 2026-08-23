@@ -165,6 +165,35 @@ func (s *Store) LLen(key string) (int, error) {
 	return len(e.list), nil
 }
 
+func (s *Store) LPop(key string, count int) ([]string, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	e, ok := s.getEntry(key)
+	if !ok {
+		return []string{}, false, nil
+	}
+	if e.kind != kindList {
+		return []string{}, false, ErrWrongType
+	}
+
+	count = min(count, len(e.list))
+	if count == 0 {
+		return []string{}, true, nil
+	}
+	if count == len(e.list) {
+		delete(s.data, key)
+		return e.list, true, nil
+	}
+
+	result := slices.Clone(e.list[:count])
+	clear(e.list[:count])
+	e.list = e.list[count:]
+	s.data[key] = e
+
+	return result, true, nil
+}
+
 // Must be called with s.mu lock held
 func (s *Store) getEntry(key string) (entry, bool) {
 	e, ok := s.data[key]

@@ -129,6 +129,30 @@ func executeCommand(cmd Command, store *Store) string {
 		}
 
 		return integer(n)
+	case "LPOP":
+		if len(cmd.args) != 1 && len(cmd.args) != 2 {
+			return errWrongArgs(cmd.name)
+		}
+
+		key := cmd.args[0]
+		count := 1
+		if len(cmd.args) == 2 {
+			var err error
+			count, err = strconv.Atoi((cmd.args[1]))
+			if err != nil || count < 0 {
+				return errorReply(Error, fmt.Sprintf("value out of range, must be positive '%s'", cmd.args[2]))
+			}
+		}
+
+		list, ok, err := store.LPop(key, count)
+		if err != nil {
+			return errorFor(err)
+		}
+		if !ok {
+			return nullArray()
+		}
+
+		return array(list)
 	default:
 		return errorReply(Error, fmt.Sprintf("unknown command '%s'", cmd.name))
 	}
