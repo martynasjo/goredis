@@ -322,3 +322,55 @@ func TestConcurrentRPushLRange(t *testing.T) {
 		t.Fatalf("len(got) = %d; want %d", len(got), n)
 	}
 }
+
+func TestLLenOnExistingList(t *testing.T) {
+	store := storeWithList(t)
+
+	n, err := store.LLen("list")
+	if err != nil {
+		t.Fatalf("LLen() error = %v", err)
+	}
+	actualN := len(store.data["list"].list)
+	if n != actualN {
+		t.Fatalf("LRange(%s) = %d; want %d", "list", n, actualN)
+	}
+}
+
+func TestLLenOnMissingKey(t *testing.T) {
+	store := NewStore()
+
+	n, err := store.LLen("list")
+	if err != nil {
+		t.Fatalf("LLen() error = %v", err)
+	}
+	if n != 0 {
+		t.Fatalf("LRange(%s) = %d; want %d", "list", n, 0)
+	}
+}
+
+func TestLLenWrongType(t *testing.T) {
+	store := NewStore()
+	store.SetString("list", "val", 0)
+
+	n, err := store.LLen("list")
+	if !errors.Is(err, ErrWrongType) {
+		t.Errorf("LLen() error = %v; want ErrWrongType", err)
+	}
+	if n != 0 {
+		t.Errorf("LLen() = %d; want 0", n)
+	}
+}
+
+func TestLLenOnExpiredKey(t *testing.T) {
+	store := NewStore()
+	store.SetString("list", "val", 10*time.Millisecond)
+	time.Sleep(20*time.Millisecond)
+
+	n, err := store.LLen("list")
+	if err != nil {
+		t.Fatalf("LLen() error = %v", err)
+	}
+	if n != 0 {
+		t.Fatalf("LRange(%s) = %d; want %d", "list", n, 0)
+	}
+}

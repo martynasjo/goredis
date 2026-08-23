@@ -80,10 +80,6 @@ func executeCommand(cmd Command, store *Store) string {
 			return integer(n)
 		}
 
-		if errors.Is(err, ErrWrongType) {
-			return errorReply(ErrorWrongType, err.Error())
-		}
-
 		return errorReply(Error, err.Error())
 	case "LPUSH":
 		if len(cmd.args) < 2 {
@@ -98,11 +94,7 @@ func executeCommand(cmd Command, store *Store) string {
 			return integer(n)
 		}
 
-		if errors.Is(err, ErrWrongType) {
-			return errorReply(ErrorWrongType, err.Error())
-		}
-
-		return errorReply(Error, err.Error())
+		return errorFor(err)
 	case "LRANGE":
 		if len(cmd.args) != 3 {
 			return errWrongArgs(cmd.name)
@@ -120,19 +112,35 @@ func executeCommand(cmd Command, store *Store) string {
 		}
 
 		list, err := store.LRange(key, start, end)
-
 		if err == nil {
 			return array(list)
 		}
 
-		if errors.Is(err, ErrWrongType) {
-			return errorReply(ErrorWrongType, err.Error())
+		return errorFor(err)
+	case "LLEN":
+		if len(cmd.args) != 1 {
+			return errWrongArgs(cmd.name)
 		}
 
-		return errorReply(Error, err.Error())
+		key := cmd.args[0]
+
+		n, err := store.LLen(key)
+		if err != nil {
+			integer(n)
+		}
+
+		return errorFor(err)
 	default:
 		return errorReply(Error, fmt.Sprintf("unknown command '%s'", cmd.name))
 	}
+}
+
+func errorFor(err error) string {
+	if errors.Is(err, ErrWrongType) {
+		return errorReply(ErrorWrongType, "Operation against a key holding the wrong kind of value")
+	}
+
+	return errorReply(Error, err.Error())
 }
 
 func errWrongArgs(name string) string {

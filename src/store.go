@@ -14,7 +14,7 @@ const (
 	kindList
 )
 
-var ErrWrongType = errors.New("Operation against a key holding the wrong kind of value")
+var ErrWrongType = errors.New("wrong type")
 
 type entry struct {
 	kind      valueKind
@@ -148,6 +148,21 @@ func (s *Store) LRange(key string, start, end int) ([]string, error) {
 	}
 
 	return slices.Clone(e.list[start:end]), nil
+}
+
+func (s *Store) LLen(key string) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	e, ok := s.getEntry(key)
+	if !ok {
+		return 0, nil
+	}
+	if e.kind != kindList {
+		return 0, ErrWrongType
+	}
+
+	return len(e.list), nil
 }
 
 // Must be called with s.mu lock held
