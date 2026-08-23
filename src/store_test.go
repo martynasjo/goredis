@@ -364,7 +364,7 @@ func TestLLenWrongType(t *testing.T) {
 func TestLLenOnExpiredKey(t *testing.T) {
 	store := NewStore()
 	store.SetString("list", "val", 10*time.Millisecond)
-	time.Sleep(20*time.Millisecond)
+	time.Sleep(20 * time.Millisecond)
 
 	n, err := store.LLen("list")
 	if err != nil {

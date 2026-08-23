@@ -58,15 +58,14 @@ func executeCommand(cmd Command, store *Store) string {
 		key := cmd.args[0]
 
 		value, ok, err := store.GetString(key)
-		if ok && err == nil {
-			return bulkString(value)
+		if err != nil {
+			return errorFor(err)
+		}
+		if !ok {
+			return nullBulk()
 		}
 
-		if errors.Is(err, ErrWrongType) {
-			return errorReply(ErrorWrongType, err.Error())
-		}
-
-		return nullBulk()
+		return bulkString(value)
 	case "RPUSH":
 		if len(cmd.args) < 2 {
 			return errWrongArgs(cmd.name)
@@ -76,11 +75,11 @@ func executeCommand(cmd Command, store *Store) string {
 		values := cmd.args[1:]
 
 		n, err := store.RPush(key, values...)
-		if err == nil {
-			return integer(n)
+		if err != nil {
+			return errorReply(Error, err.Error())
 		}
 
-		return errorReply(Error, err.Error())
+		return integer(n)
 	case "LPUSH":
 		if len(cmd.args) < 2 {
 			return errWrongArgs(cmd.name)
@@ -90,11 +89,11 @@ func executeCommand(cmd Command, store *Store) string {
 		values := cmd.args[1:]
 
 		n, err := store.LPush(key, values...)
-		if err == nil {
-			return integer(n)
+		if err != nil {
+			return errorFor(err)
 		}
 
-		return errorFor(err)
+		return integer(n)
 	case "LRANGE":
 		if len(cmd.args) != 3 {
 			return errWrongArgs(cmd.name)
@@ -112,11 +111,11 @@ func executeCommand(cmd Command, store *Store) string {
 		}
 
 		list, err := store.LRange(key, start, end)
-		if err == nil {
-			return array(list)
+		if err != nil {
+			return errorFor(err)
 		}
 
-		return errorFor(err)
+		return array(list)
 	case "LLEN":
 		if len(cmd.args) != 1 {
 			return errWrongArgs(cmd.name)
@@ -126,10 +125,10 @@ func executeCommand(cmd Command, store *Store) string {
 
 		n, err := store.LLen(key)
 		if err != nil {
-			integer(n)
+			return errorFor(err)
 		}
 
-		return errorFor(err)
+		return integer(n)
 	default:
 		return errorReply(Error, fmt.Sprintf("unknown command '%s'", cmd.name))
 	}
