@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"log"
 	"strconv"
 	"strings"
 	"time"
@@ -160,6 +161,30 @@ func executeCommand(cmd Command, store *Store) string {
 		}
 
 		return array(list)
+	case "BLPOP":
+		if len(cmd.args) < 2 {
+			return errWrongArgs(cmd.name)
+		}
+
+		keys := cmd.args[:len(cmd.args)-1]
+		timeout, err := strconv.Atoi(cmd.args[len(cmd.args)-1])
+		if err != nil || timeout < 0 {
+			return errorReply(Error, fmt.Sprintf("value out of range, must be positive '%s'", cmd.args[1]))
+		}
+
+		var ttl time.Duration
+		ttl = time.Duration(timeout) * time.Second
+
+		result, errChan := store.BLPop(ttl, keys...)
+
+		select {
+		case res := <-result:
+			log.Println(res)
+			return array(res)
+		case er := <-errChan:
+			log.Println(er)
+			return errorFor(er)
+		}
 	default:
 		return errorReply(Error, fmt.Sprintf("unknown command '%s'", cmd.name))
 	}
