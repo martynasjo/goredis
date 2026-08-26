@@ -2,6 +2,8 @@ package main
 
 import (
 	"errors"
+	"fmt"
+	"log"
 	"slices"
 	"sync"
 	"testing"
@@ -517,5 +519,156 @@ func TestLPopWrongType(t *testing.T) {
 	}
 	if ok {
 		t.Errorf("LPop() ok = true; want false")
+	}
+}
+
+func awaitBLPop(t *testing.T, result <-chan []string, errCh <-chan error, within time.Duration) ([]string, error) {
+	t.Helper()
+
+	select {
+	case got := <-result:
+		return got, nil
+	case err := <-errCh:
+		return nil, err
+	case <-time.After(within):
+		return nil, fmt.Errorf("BLPop did not return within %v", within)
+	}
+}
+
+func TestBLPopSingleNonBlocking(t *testing.T) {
+	store := storeWithList(t)
+
+	result, errCh := store.BLPop(0, "list")
+	got, err := awaitBLPop(t, result, errCh, time.Second)
+	if err != nil {
+		t.Fatalf("BLPop() error = %v; want nil", err)
+	}
+	if !slices.Equal(got, []string{"list", "a"}) {
+		t.Errorf("BLPop() = %v; want [list a]", got)
+	}
+
+	rest, _ := store.LRange("list", 0, -1)
+	if !slices.Equal(rest, []string{"b", "c"}) {
+		t.Errorf("remaining = %v; want [b c]", rest)
+	}
+}
+
+func TestBLPopPrefersEarlierKey(t *testing.T) {
+	store := NewStore()
+	store.RPush("first", "x")
+	store.RPush("second", "y")
+
+	result, errCh := store.BLPop(0, "first", "second")
+	got, err := awaitBLPop(t, result, errCh, time.Second)
+	if err != nil {
+		t.Fatalf("BLPop() error = %v; want nil", err)
+	}
+	if !slices.Equal(got, []string{"first", "x"}) {
+		t.Errorf("BLPop() = %v; want [first x]", got)
+	}
+}
+
+func TestBLPopSkipsEmptyKey(t *testing.T) {
+	store := NewStore()
+	store.RPush("second", "y")
+
+	result, errCh := store.BLPop(0, "first", "second")
+	got, err := awaitBLPop(t, result, errCh, time.Second)
+	if err != nil {
+		t.Fatalf("BLPop() error = %v; want nil", err)
+	}
+	if !slices.Equal(got, []string{"second", "y"}) {
+		t.Errorf("BLPop() = %v; want [second y]", got)
+	}
+}
+
+func TestBLPopWrongType(t *testing.T) {
+	store := NewStore()
+	store.SetString("str", "val", 0)
+
+	result, errCh := store.BLPop(0, "str")
+	_, err := awaitBLPop(t, result, errCh, time.Second)
+	if !errors.Is(err, ErrWrongType) {
+		t.Errorf("BLPop() error = %v; want ErrWrongType", err)
+	}
+}
+
+func TestBLPopUnblocksOnPush(t *testing.T) {
+	store := NewStore()
+
+	result, errCh := store.BLPop(0, "list")
+
+	// time for blocker registration
+	time.Sleep(50 * time.Millisecond)
+
+	if _, err := store.RPush("list", "a"); err != nil {
+		t.Fatalf("RPush() error = %v", err)
+	}
+
+	got, err := awaitBLPop(t, result, errCh, time.Second)
+	if err != nil {
+		t.Fatalf("BLPop() error = %v; want nil", err)
+	}
+	if !slices.Equal(got, []string{"list", "a"}) {
+		t.Errorf("BLPop() = %v; want [list a]", got)
+	}
+}
+
+func TestBLPopUnblocksOnPushInFIFO(t *testing.T) {
+	store := NewStore()
+
+	result1, errCh1 := store.BLPop(0, "list")
+	result2, errCh2 := store.BLPop(0, "list")
+
+	// time for blocker registration
+	time.Sleep(50 * time.Millisecond)
+
+	if _, err := store.RPush("list", "a"); err != nil {
+		t.Fatalf("RPush() error = %v", err)
+	}
+
+	got1, err1 := awaitBLPop(t, result1, errCh1, time.Second)
+	log.Println(got1, err1)
+	got2, err2 := awaitBLPop(t, result2, errCh2, time.Second)
+	if err1 != nil {
+		t.Fatalf("first BLPop() error = %v; want nil", err1)
+	}
+	if !slices.Equal(got1, []string{"list", "a"}) {
+		t.Errorf("first BLPop() = %v; want [list a]", got1)
+	}
+	if err2 == nil {
+		t.Fatalf("second BLPop() error = %v; want !nil", err2)
+	}
+	if got2 != nil {
+		t.Errorf("first BLPop() = %v; want nil", got2)
+	}
+}
+
+func TestBLPopUnblocksMultipleOnPush(t *testing.T) {
+	store := NewStore()
+
+	result1, errCh1 := store.BLPop(0, "list")
+	result2, errCh2 := store.BLPop(0, "list")
+
+	// time for blocker registration
+	time.Sleep(50 * time.Millisecond)
+
+	if _, err := store.RPush("list", "a", "b"); err != nil {
+		t.Fatalf("RPush() error = %v", err)
+	}
+
+	got1, err1 := awaitBLPop(t, result1, errCh1, time.Second)
+	got2, err2 := awaitBLPop(t, result2, errCh2, time.Second)
+	if err1 != nil {
+		t.Fatalf("first BLPop() error = %v; want nil", err1)
+	}
+	if !slices.Equal(got1, []string{"list", "a"}) {
+		t.Errorf("first BLPop() = %v; want [list a]", got1)
+	}
+	if err2 != nil {
+		t.Fatalf("second BLPop() error = %v; want nil", err2)
+	}
+	if !slices.Equal(got2, []string{"list", "b"}) {
+		t.Errorf("first BLPop() = %v; want [list b]", got2)
 	}
 }
