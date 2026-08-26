@@ -180,6 +180,10 @@ func executeCommand(cmd Command, store *Store) string {
 		select {
 		case res := <-result:
 			log.Println(res)
+			if len(res) == 0 {
+				return nullArray()
+			}
+
 			return array(res)
 		case er := <-errChan:
 			log.Println(er)

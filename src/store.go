@@ -29,8 +29,8 @@ func (e entry) isExpired() bool {
 }
 
 type blocker struct {
-	callback  func()
-	result    chan<- []string
+	id        int
+	resCh     chan<- []string
 	expiresAt time.Time
 }
 
@@ -43,6 +43,8 @@ type Store struct {
 	data     map[string]entry
 	expiring map[string]struct{}
 	blocking map[string][]blocker
+
+	nextBlockerId int
 }
 
 func NewStore() *Store {
@@ -103,10 +105,11 @@ func (s *Store) RPush(key string, values ...string) (int, error) {
 
 	e.list = append(e.list, values...)
 	s.data[key] = e
+	listLen := len(e.list)
 
-	go s.resolveBlocker(key)
+	s.resolveBlockers(key, len(e.list), e)
 
-	return len(e.list), nil
+	return listLen, nil
 }
 
 func (s *Store) LPush(key string, values ...string) (int, error) {
@@ -131,10 +134,11 @@ func (s *Store) LPush(key string, values ...string) (int, error) {
 	newList = append(newList, e.list...)
 	e.list = newList
 	s.data[key] = e
+	listLen := len(e.list)
 
-	go s.resolveBlocker(key)
+	s.resolveBlockers(key, len(e.list), e)
 
-	return len(e.list), nil
+	return listLen, nil
 }
 
 func (s *Store) LRange(key string, start, end int) ([]string, error) {
@@ -214,54 +218,76 @@ func (s *Store) LPop(key string, count int) ([]string, bool, error) {
 
 func (s *Store) BLPop(ttl time.Duration, keys ...string) (<-chan []string, <-chan error) {
 	result := make(chan []string, 1)
-	done := make(chan error)
+	done := make(chan error, 1)
+	blockerResCh := make(chan []string)
 
 	log.Println(ttl, keys)
+	for _, key := range keys {
+		list, ok, err := s.LPop(key, 1)
+		if err != nil {
+			log.Printf("LPOP() err %v\r\n", err)
+			done <- err
+			return result, done
+		}
+		if !ok {
+			continue
+		}
+
+		log.Printf("result <- %v\r\n", []string{key, list[0]})
+		result <- []string{key, list[0]}
+
+		return result, done
+	}
+
+	blockerIds := make(map[string]int)
+	for _, key := range keys {
+		s.mu.Lock()
+		log.Println("Creating blockers")
+		s.nextBlockerId++
+		b := blocker{
+			id:    s.nextBlockerId,
+			resCh: blockerResCh,
+		}
+		if ttl != 0 {
+			b.expiresAt = time.Now().Add(ttl)
+		}
+
+		log.Printf("Storing blocker: %v\r\n", b)
+		s.blocking[key] = append(s.blocking[key], b)
+		s.mu.Unlock()
+		blockerIds[key] = b.id
+	}
+
 	go func() {
 		log.Println("BLPOP goroutine")
-		for _, key := range keys {
-			list, ok, err := s.LPop(key, 1)
-			if err != nil {
-				log.Printf("LPOP() err %v\r\n", err)
-				done <- err
-			}
-			if !ok {
+
+		var timeout <-chan time.Time
+		if ttl != 0 {
+			timeout = time.After(ttl)
+		}
+
+		select {
+		case blockerRes := <-blockerResCh:
+			result <- blockerRes
+		case <-timeout: // null channel blocks indefiniteley
+			result <- []string{}
+		}
+
+		s.mu.Lock()
+		for key, id := range blockerIds {
+			log.Printf("Blocker cleanup started %v\r\n", blockerIds)
+			left := slices.DeleteFunc(s.blocking[key], func(b blocker) bool {
+				return b.id == id
+			})
+
+			if len(left) == 0 {
+				delete(s.blocking, key)
 				continue
 			}
 
-			log.Printf("result <- %v\r\n", []string{key, list[0]})
-			result <- []string{key, list[0]}
-
-			return // Non blocking - return early
+			s.blocking[key] = left
 		}
-
-		for _, key := range keys {
-			log.Println("Creating blockers")
-			b := blocker{
-				result: result,
-				callback: func() {
-					log.Printf("in callback %s\r\n", key)
-					list, ok, err := s.LPop(key, 1)
-					if err != nil {
-						log.Printf("error? %v\r\n", err)
-						done <- err
-					}
-					if !ok {
-						// ??
-					}
-
-					result <- []string{key, list[0]}
-				},
-			}
-			if ttl != 0 {
-				b.expiresAt = time.Now().Add(ttl)
-			}
-
-			log.Printf("Storing blocker: %v\r\n", b)
-			s.mu.Lock()
-			s.blocking[key] = append(s.blocking[key], b)
-			s.mu.Unlock()
-		}
+		s.mu.Unlock()
 	}()
 
 	return result, done
@@ -283,31 +309,28 @@ func (s *Store) getEntry(key string) (entry, bool) {
 	return e, true
 }
 
-func (s *Store) resolveBlocker(key string) {
+func (s *Store) resolveBlockers(key string, n int, e entry) {
 	blockers, ok := s.blocking[key]
 	if !ok {
 		return
 	}
 
-	i := 0
-	for j, b := range blockers {
-		i = j
+	for i, b := range blockers {
+		if i >= n {
+			break
+		}
 		if b.isExpired() {
 			continue
 		}
 
-		log.Printf("blocker callback %v", b)
-		b.callback()
-		break
-	}
+		popped := e.list[0]
+		e.list = e.list[1:]
+		s.data[key] = e
 
-	s.mu.Lock()
-	if len(s.blocking[key]) == i+1 {
-		delete(s.blocking, key)
-	} else {
-		s.blocking[key] = s.blocking[key][i+1:]
+		log.Printf("Blocker: %d Key: %s Result: %s", b.id, key, popped)
+		b.resCh <- []string{key, popped}
+		// unblocked = append(unblocked, b.id)
 	}
-	s.mu.Unlock()
 }
 
 func (s *Store) sweep() {
