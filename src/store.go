@@ -198,6 +198,7 @@ func (s *Store) BLPop(ttl time.Duration, keys ...string) (<-chan []string, <-cha
 
 	log.Println(ttl, keys)
 	s.mu.Lock()
+	defer s.mu.Unlock()
 	for _, key := range keys {
 		list, ok, err := s.lpopLocked(key, 1)
 		if err != nil {
@@ -227,7 +228,6 @@ func (s *Store) BLPop(ttl time.Duration, keys ...string) (<-chan []string, <-cha
 		log.Printf("Storing blocker: %v\r\n", self)
 		s.blocking[key] = append(s.blocking[key], self)
 	}
-	s.mu.Unlock()
 
 	go func() {
 		log.Println("BLPOP goroutine")
@@ -327,7 +327,6 @@ func (s *Store) resolveBlockers(key string, e entry) {
 
 	for _, b := range blockers {
 		if len(e.list) == 0 {
-			delete(s.data, key)
 			break
 		}
 		if b.resolved || b.isExpired() {
@@ -336,11 +335,16 @@ func (s *Store) resolveBlockers(key string, e entry) {
 
 		popped := e.list[0]
 		e.list = e.list[1:]
-		s.data[key] = e
 
 		log.Printf("Blocker: %v Key: %s Result: %s", b, key, popped)
 		b.resCh <- []string{key, popped}
 		b.resolved = true
+	}
+
+	s.data[key] = e
+	if len(e.list) == 0 {
+		delete(s.data, key)
+		delete(s.expiring, key)
 	}
 }
 
