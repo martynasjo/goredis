@@ -105,7 +105,7 @@ func (s *Store) RPush(key string, values ...string) (int, error) {
 	s.data[key] = e
 	listLen := len(e.list)
 
-	s.resolveBlockers(key, len(e.list), e)
+	s.resolveBlockers(key, e)
 
 	return listLen, nil
 }
@@ -134,7 +134,7 @@ func (s *Store) LPush(key string, values ...string) (int, error) {
 	s.data[key] = e
 	listLen := len(e.list)
 
-	s.resolveBlockers(key, len(e.list), e)
+	s.resolveBlockers(key, e)
 
 	return listLen, nil
 }
@@ -314,14 +314,14 @@ func (s *Store) getEntry(key string) (entry, bool) {
 	return e, true
 }
 
-func (s *Store) resolveBlockers(key string, n int, e entry) {
+func (s *Store) resolveBlockers(key string, e entry) {
 	blockers, ok := s.blocking[key]
 	if !ok {
 		return
 	}
 
-	for i, b := range blockers {
-		if i >= n {
+	for _, b := range blockers {
+		if len(e.list) == 0 {
 			break
 		}
 		if b.resolved || b.isExpired() {
@@ -340,7 +340,6 @@ func (s *Store) resolveBlockers(key string, n int, e entry) {
 		log.Printf("Blocker: %v Key: %s Result: %s", b, key, popped)
 		b.resCh <- []string{key, popped}
 		b.resolved = true
-		// unblocked = append(unblocked, b.id)
 	}
 }
 
