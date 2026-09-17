@@ -322,6 +322,7 @@ func (s *Store) resolveBlockers(key string, e entry) {
 
 	for _, b := range blockers {
 		if len(e.list) == 0 {
+			delete(s.data, key)
 			break
 		}
 		if b.resolved || b.isExpired() {
@@ -329,13 +330,8 @@ func (s *Store) resolveBlockers(key string, e entry) {
 		}
 
 		popped := e.list[0]
-
-		if len(e.list) <= 1 {
-			delete(s.data, key)
-		} else {
-			e.list = e.list[1:]
-			s.data[key] = e
-		}
+		e.list = e.list[1:]
+		s.data[key] = e
 
 		log.Printf("Blocker: %v Key: %s Result: %s", b, key, popped)
 		b.resCh <- []string{key, popped}
