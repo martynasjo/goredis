@@ -188,30 +188,7 @@ func (s *Store) LPop(key string, count int) ([]string, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	e, ok := s.getEntry(key)
-	if !ok {
-		return []string{}, false, nil
-	}
-	if e.kind != kindList {
-		return []string{}, false, ErrWrongType
-	}
-
-	count = min(count, len(e.list))
-	if count == 0 {
-		return []string{}, true, nil
-	}
-	if count == len(e.list) {
-		delete(s.data, key)
-		delete(s.expiring, key)
-		return e.list, true, nil
-	}
-
-	result := slices.Clone(e.list[:count])
-	clear(e.list[:count])
-	e.list = e.list[count:]
-	s.data[key] = e
-
-	return result, true, nil
+	return s.lpopLocked(key, count)
 }
 
 func (s *Store) BLPop(ttl time.Duration, keys ...string) (<-chan []string, <-chan error) {
@@ -220,8 +197,9 @@ func (s *Store) BLPop(ttl time.Duration, keys ...string) (<-chan []string, <-cha
 	blockerResCh := make(chan []string, 1)
 
 	log.Println(ttl, keys)
+	s.mu.Lock()
 	for _, key := range keys {
-		list, ok, err := s.LPop(key, 1)
+		list, ok, err := s.lpopLocked(key, 1)
 		if err != nil {
 			log.Printf("LPOP() err %v\r\n", err)
 			done <- err
@@ -245,12 +223,11 @@ func (s *Store) BLPop(ttl time.Duration, keys ...string) (<-chan []string, <-cha
 		self.expiresAt = time.Now().Add(ttl)
 	}
 	for _, key := range keys {
-		s.mu.Lock()
 		log.Println("Creating blockers")
 		log.Printf("Storing blocker: %v\r\n", self)
 		s.blocking[key] = append(s.blocking[key], self)
-		s.mu.Unlock()
 	}
+	s.mu.Unlock()
 
 	go func() {
 		log.Println("BLPOP goroutine")
@@ -296,6 +273,34 @@ func (s *Store) BLPop(ttl time.Duration, keys ...string) (<-chan []string, <-cha
 	}()
 
 	return result, done
+}
+
+// Must be called with s.mu lock held
+func (s *Store) lpopLocked(key string, count int) ([]string, bool, error) {
+	e, ok := s.getEntry(key)
+	if !ok {
+		return []string{}, false, nil
+	}
+	if e.kind != kindList {
+		return []string{}, false, ErrWrongType
+	}
+
+	count = min(count, len(e.list))
+	if count == 0 {
+		return []string{}, true, nil
+	}
+	if count == len(e.list) {
+		delete(s.data, key)
+		delete(s.expiring, key)
+		return e.list, true, nil
+	}
+
+	result := slices.Clone(e.list[:count])
+	clear(e.list[:count])
+	e.list = e.list[count:]
+	s.data[key] = e
+
+	return result, true, nil
 }
 
 // Must be called with s.mu lock held
